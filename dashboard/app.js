@@ -123,17 +123,17 @@
     return el('section', { class: 'lede' },
       el('div', null,
         el('h1', { text: DATA.watchlist_size + ' watchlist protocols, ranked by implied value' }),
-        el('p', { text: 'The watchlist is the floor: every protocol with at least $' + Math.round(DATA.floor_usd / 1e6) + 'M of TVL and no token on record. The radar scores all ' + DATA.pre_token_size + ' pre-token protocols in the snapshot, not just the watchlist. Implied value is a model, not a promise.' })
+        el('p', { text: 'The watchlist is the floor: every protocol with at least $' + Math.round(DATA.floor_usd / 1e6) + 'M of TVL, no token on record, and no wrapped, staked or bridged product of one that trades. The radar ranks ' + DATA.board_size + ' protocols — the watchlist plus the early ones below the floor that pass the same rule. Implied value is a model, not a promise.' })
       ),
       el('div', { class: 'facts' },
         el('div', { class: 'fact' }, el('span', { text: 'Watchlist covered' }), el('b', { text: DATA.watchlist_size + ' / ' + DATA.watchlist_size }), el('small', { text: 'every watchlist slug is ranked' })),
         el('div', { class: 'fact' }, el('span', { text: 'Pre-token rows scored' }), el('b', { text: String(DATA.board_size) }), el('small', { text: DATA.early_size + ' below the watchlist floor' })),
-        el('div', { class: 'fact' }, el('span', { text: 'Protocols accounted for' }), el('b', { text: (DATA.pre_token_size + DATA.token_bearing_size) + ' / ' + (DATA.pre_token_size + DATA.token_bearing_size) }), el('small', { text: DATA.token_bearing_size + ' already trade, set aside' })),
+        el('div', { class: 'fact' }, el('span', { text: 'Protocols shown' }), el('b', { text: (DATA.board_size + DATA.live_size) + ' / ' + (DATA.pre_token_size + DATA.token_bearing_size) }), el('small', { text: DATA.board_size + ' ranked, ' + DATA.live_size + ' live; the rest set aside by the rule' })),
         el('div', { class: 'fact' }, el('span', { text: 'Held-out AUC' }), el('b', { text: v ? v.auc.toFixed(2) : 'n/a' }), el('small', { text: v ? 'time split, ' + v.n_test + ' protocols held out' : 'no check run' }))
       ),
       el('div', { class: 'strip' },
         el('span', null, 'Coverage ', el('b', { text: DATA.watchlist_size + '/' + DATA.watchlist_size + ' watchlist' }), ', ', el('b', { text: DATA.board_size + ' pre-token rows' }), ', ', el('b', { text: DATA.live_size + ' live-token protocols' }), ' in the live lane.'),
-        el('span', null, 'Model ', el('b', { text: DATA.model_version }), ': odds fit from the snapshot, peer value from launched peers, every term held out twice.')
+        el('span', null, 'Model ', el('b', { text: DATA.model_version }), ': odds fit from the snapshot, peer value from launched peers, tested on protocols the fit never saw.')
       )
     );
   }
@@ -290,6 +290,10 @@
     writeHash();
     dialog.textContent = '';
     var recomputed = impliedOf(row);
+    // The terms above are rounded to four decimals, so a recompute from them lands within
+    // 0.1% of the board's full-precision value: only a larger gap means stale data.
+    var recomputeDiff = Math.abs(recomputed - row.implied_value_usd) / Math.max(1, Math.abs(row.implied_value_usd));
+    var recomputeOk = recomputeDiff <= 0.001;
     var steps = row.farm_steps || [];
     dialog.appendChild(el('div', { class: 'detail-head' },
       el('div', null,
@@ -310,7 +314,7 @@
         el('div', null, el('span', { text: 'Growth multiplier' }), el('b', { class: 'num', text: String(row.growth_multiplier) })),
         el('div', null, el('span', { text: 'Implied value' }), el('b', { class: 'num', text: fmtUsd(row.implied_value_usd) }))
       ),
-      el('p', { class: 'sub', text: 'Model ' + DATA.model_version + ': the same function scores every protocol. The page recomputes this row as ' + fmtUsd(recomputed) + (recomputed === row.implied_value_usd ? ', the same number board.json carries.' : ', which differs from the board: the data would be stale.') + ' This is an estimate, not a price.' })
+      el('p', { class: 'sub', text: 'Model ' + DATA.model_version + ': the same function scores every protocol. The page recomputes this row as ' + fmtUsd(recomputed) + (recomputeOk ? ', the same number board.json carries (the terms above are rounded to four decimals, so a recompute within 0.1% counts as the same).' : ', which differs from the board by ' + fmtUsd(Math.abs(recomputed - row.implied_value_usd)) + ' ' + (recomputed > row.implied_value_usd ? 'above' : 'below') + ' it: the data would be stale.') + ' This is an estimate, not a price.' })
     ));
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Farm plan (' + steps.length + ' steps)' }),

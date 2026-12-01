@@ -4,7 +4,8 @@
 [![rank](https://make.fun/badge/token-radar-01/satscribe-dev/makefun-token-radar-01/rank.svg)](https://make.fun/bounty/token-radar-01)
 [![reward](https://make.fun/badge/token-radar-01/satscribe-dev/makefun-token-radar-01/reward.svg)](https://make.fun/bounty/token-radar-01)
 
-A dashboard that ranks all 614 pre-token protocols in DefiLlama's sealed snapshot by what
+A dashboard that ranks the pre-token protocols in DefiLlama's sealed snapshot that pass
+the watchlist rule — 198 of the snapshot's 342 on the 2026-11-14 snapshot — by what
 their launch would be worth, each with a costed farm plan — and shows the work: every term of
 the value model is fit from the snapshot itself and tested on protocols the fit never saw.
 
@@ -14,7 +15,7 @@ the value model is fit from the snapshot itself and tested on protocols the fit 
 
 - **Launch odds** — the token rate of the protocol's TVL band and age band, smoothed toward
   the field's overall rate, adjusted by its category's own smoothed token rate. Fit from the
-  snapshot's 144 token-bearing protocols against the 614 that record none.
+  snapshot's 416 token-bearing protocols against the 342 that record none.
 - **Peer value** — the median market-cap-per-TVL-dollar of the launched peers in the same
   category (ratios clipped first so one outlier cannot move it); categories with too few
   launched peers fall back to the field's median.
@@ -23,15 +24,17 @@ the value model is fit from the snapshot itself and tested on protocols the fit 
 ## Validation (computed in the same run, shown on the page)
 
 - **Time split** — odds fit on the older half of the snapshot (by first-listed date), tested
-  on the newer half. AUC 0.5 is a coin flip; the page shows the measured AUC and the
+  on the newer half. Held-out protocols are scored from the fit's cell and category rates,
+  never from a per-protocol lookup, so a fit that only memorized its training rows scores
+  0.5 here. AUC 0.5 is a coin flip; the page shows the measured AUC and the
   top-decile hit rate.
 - **Noise control** — a deterministic hash of the slug, run through the same test, must fail
   it (AUC near 0.5). If the test cannot tell a real signal from noise, the page says so.
 
 ## Coverage
 
-- Board: all 614 pre-token protocols, ranks 1–614, watchlist 40/40 covered.
-- Live lane: all 144 protocols whose token already trades, with market caps shown — set
+- Board: 198 pre-token protocols that pass the watchlist rule, ranks 1–198, watchlist 40/40 covered.
+- Live lane: the 144 largest protocols whose token already trades, by market cap, with market caps shown — set
   aside from the ranking, and the source of the peer ratios.
 - Farm plans: 11 steps for the top 40 rows, 7 for ranks 41–200, 5 below that. Every step
   carries its cost and its time, derived from the protocol's own category, chains, TVL and age.

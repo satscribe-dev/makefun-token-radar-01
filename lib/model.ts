@@ -12,8 +12,9 @@
 //   growth      = 1 + clamp(change_7d, -60, 120) / 100 x 0.5
 //   implied     = max(1, round(odds x tvl_usd x peer_ratio x growth))
 //
-// The board ranks every pre-token protocol the snapshot records (614 of them here), strongest
-// implied value first. The 144 protocols whose token already trades are set aside in the live
+// The board ranks the pre-token protocols that pass the watchlist rule — no token on
+// record, and no wrapped, staked or bridged product of one that trades — strongest
+// implied value first. The protocols whose token already trades are set aside in the live
 // lane with their market caps shown, never mixed into the ranking. The watchlist is the floor:
 // all 40 of its slugs are on the board, and the board's other rows are the early ones the radar
 // exists to find.
@@ -198,14 +199,32 @@ export function ageDays(asOf: string, listedAt: string | null): number | null {
 /** DefiLlama's version-marker rule: a name ending in a release is a pool of another protocol. */
 const VERSIONED = /\s(V\d+(\.\d+)?|v\d+(\.\d+)?|\d+\.\d+)$/;
 
+/**
+ * The house watchlist rule, applied to the board's early rows: a protocol is not a wrapped,
+ * staked or bridged product of one that trades. Any category naming a bridge, a staking
+ * product or a wrapper — Bridge, Canonical Bridge, Cross Chain Bridge, Liquid Staking,
+ * Liquid Restaking, Restaked BTC, Restaking, Staking Pool, Stablecoin Wrapper, or an
+ * exchange — is out, as is a name carrying a whole word wrapped, staked or staking, a name
+ * that begins with an exchange's name, or a version marker. (The snapshot carries no parent
+ * protocol, so that part of the rule cannot be checked from its ten fields.)
+ */
+const EXCLUDED_CATEGORIES = new Set(['CEX']);
+const EXCLUDED_CATEGORY_WORD = /(bridge|stak|wrap)/i;
+const WRAPPED_WORD = /\b(wrapped|staked|staking)\b/i;
+const EXCHANGES = ['Binance', 'Coinbase', 'Bybit', 'Kraken', 'Bitget', 'OKX', 'Bitfinex', 'Gemini'];
+
 /** Whether a protocol records no token at all. */
 export function isPreToken(p: SnapshotProtocol): boolean {
   return p.mcap_usd === null && p.gecko_id === null && p.symbol === null;
 }
 
-/** Whether a protocol is one the board may rank: pre-token, not an exchange, not a versioned pool. */
+/** Whether a protocol is one the board may rank: pre-token and passing the watchlist rule. */
 export function isRankable(p: SnapshotProtocol): boolean {
-  return isPreToken(p) && p.category !== 'CEX' && !VERSIONED.test(p.name);
+  if (!isPreToken(p) || VERSIONED.test(p.name)) return false;
+  if (p.category !== null && (EXCLUDED_CATEGORIES.has(p.category) || EXCLUDED_CATEGORY_WORD.test(p.category))) return false;
+  if (WRAPPED_WORD.test(p.name)) return false;
+  for (const e of EXCHANGES) if (p.name === e || p.name.startsWith(`${e} `)) return false;
+  return true;
 }
 
 /** The snapshot's protocol by slug. */
@@ -265,6 +284,21 @@ export interface OddsFit {
   category_rates: Record<string, number>;
 }
 
+/**
+ * One protocol's odds from a fit's rates alone: the token rate of its TVL band and age band,
+ * adjusted by its category's own rate. This is the only way a protocol the fit never saw is
+ * scored — a per-slug lookup would fall back to the same constant for every held-out row and
+ * the validation would be vacuous. fitOdds builds its map with this function, so the board
+ * and the held-out checks score by the same arithmetic.
+ */
+export function oddsFromFit(p: SnapshotProtocol, fit: OddsFit, asOf: string, model: ModelConstants = MODEL): number {
+  const cell = `${tvlBand(p)}|${ageBand(ageDays(asOf, p.listed_at))}`;
+  const cellRate = fit.cell_rates[cell] ?? fit.base_rate;
+  const catRate = fit.category_rates[p.category ?? 'Other'] ?? fit.base_rate;
+  const catMult = clamp(catRate / fit.base_rate, model.category_floor, model.category_cap);
+  return clamp(cellRate * catMult, 0.005, 0.95);
+}
+
 export function fitOdds(protocols: SnapshotProtocol[], asOf: string, model: ModelConstants = MODEL): OddsFit {
   const tokenBearing = protocols.filter((p) => !isPreToken(p)).length;
   const baseRate = protocols.length > 0 ? tokenBearing / protocols.length : model.smoothing_prior;
@@ -289,15 +323,9 @@ export function fitOdds(protocols: SnapshotProtocol[], asOf: string, model: Mode
   const categoryRates: Record<string, number> = {};
   for (const [key, g] of cats) categoryRates[key] = round4(smooth(g.k, g.n));
 
-  const odds = new Map<string, number>();
-  for (const p of protocols) {
-    const cell = `${tvlBand(p)}|${ageBand(ageDays(asOf, p.listed_at))}`;
-    const cellRate = cellRates[cell] ?? baseRate;
-    const catRate = categoryRates[p.category ?? 'Other'] ?? baseRate;
-    const catMult = clamp(catRate / baseRate, model.category_floor, model.category_cap);
-    odds.set(p.slug, clamp(cellRate * catMult, 0.005, 0.95));
-  }
-  return { odds, base_rate: round4(baseRate), cell_rates: cellRates, category_rates: categoryRates };
+  const fit: OddsFit = { odds: new Map(), base_rate: round4(baseRate), cell_rates: cellRates, category_rates: categoryRates };
+  for (const p of protocols) fit.odds.set(p.slug, oddsFromFit(p, fit, asOf, model));
+  return fit;
 }
 
 /**
@@ -605,7 +633,7 @@ export function timeSplitCheck(snapshot: Snapshot, model: ModelConstants = MODEL
   const train = dated.filter((p) => (p.listed_at ?? '') <= cut);
   const test = dated.filter((p) => (p.listed_at ?? '') > cut);
   const fit = fitOdds(train, snapshot.as_of, model);
-  const scores = test.map((p) => ({ slug: p.slug, score: fit.odds.get(p.slug) ?? model.smoothing_prior, label: !isPreToken(p) }));
+  const scores = test.map((p) => ({ slug: p.slug, score: oddsFromFit(p, fit, snapshot.as_of, model), label: !isPreToken(p) }));
   const value = auc(scores);
   const topDecile = [...scores].sort((a, b) => b.score - a.score).slice(0, Math.max(1, Math.floor(scores.length / 10)));
   const hits = topDecile.filter((s) => s.label).length;
@@ -646,7 +674,7 @@ export function categoryFoldCheck(snapshot: Snapshot, model: ModelConstants = MO
     const test = snapshot.protocols.filter((p) => foldOf(p) === fold);
     if (test.length === 0) continue;
     const fit = fitOdds(train, snapshot.as_of, model);
-    const scores = test.map((p) => ({ slug: p.slug, score: fit.odds.get(p.slug) ?? model.smoothing_prior, label: !isPreToken(p) }));
+    const scores = test.map((p) => ({ slug: p.slug, score: oddsFromFit(p, fit, snapshot.as_of, model), label: !isPreToken(p) }));
     aucs.push(auc(scores));
     nTrain += train.length;
     nTest += test.length;
