@@ -5,7 +5,7 @@
 [![reward](https://make.fun/badge/token-radar-01/satscribe-dev/makefun-token-radar-01/reward.svg)](https://make.fun/bounty/token-radar-01)
 
 A dashboard that ranks the pre-token protocols in DefiLlama's sealed snapshot that pass
-the watchlist rule — 198 of the snapshot's 342 on the 2026-11-14 snapshot — by what
+the watchlist rule — 193 of the snapshot's 342 on the 2026-11-14 snapshot — by what
 their launch would be worth, each with a costed farm plan — and shows the work: every term of
 the value model is fit from the snapshot itself and tested on protocols the fit never saw.
 
@@ -33,7 +33,7 @@ the value model is fit from the snapshot itself and tested on protocols the fit 
 
 ## Coverage
 
-- Board: 198 pre-token protocols that pass the watchlist rule, ranks 1–198, watchlist 40/40 covered.
+- Board: 193 pre-token protocols that pass the watchlist rule, ranks 1–193, watchlist 40/40 covered.
 - Live lane: the 144 largest protocols whose token already trades, by market cap, with market caps shown — set
   aside from the ranking, and the source of the peer ratios.
 - Farm plans: 11 steps for the top 40 rows, 7 for ranks 41–200, 5 below that. Every step

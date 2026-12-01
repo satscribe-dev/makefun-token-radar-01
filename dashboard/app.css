@@ -141,4 +141,27 @@ dialog.detail::backdrop { background: rgba(16, 22, 35, 0.55); }
   .facts { grid-template-columns: 1fr 1fr; }
   .lede h1 { font-size: 24px; }
   .equation { grid-template-columns: 1fr; }
+  .shell { padding: 0 8px 48px; }
+  table { font-size: 14px; }
+  th, td { padding: 8px 6px; }
+  .name b { font-size: 13px; }
+  .name b, .name .sub { overflow-wrap: anywhere; hyphens: auto; }
+  thead th button { padding: 2px 4px; font-size: 12px; }
+  /* Narrow board: the ranking's core is rank, protocol, TVL and implied value.
+     7d, age, launch odds and the (constant, tab-implied) token badge move off the
+     narrow table; they are still in board.json and on wider screens. */
+  .board-table th:nth-child(4), .board-table td:nth-child(4),
+  .board-table th:nth-child(5), .board-table td:nth-child(5),
+  .board-table th:nth-child(6), .board-table td:nth-child(6),
+  .board-table th:nth-child(8), .board-table td:nth-child(8) { display: none; }
+  /* Narrow live lane: protocol, TVL and market cap stay; status and token badge
+     repeat what the lane tab already says. */
+  .live-table th:nth-child(1), .live-table td:nth-child(1),
+  .live-table th:nth-child(4), .live-table td:nth-child(4),
+  .live-table th:nth-child(6), .live-table td:nth-child(6) { display: none; }
+  /* Narrow validation table: check, train/test and AUC stay; the hit-rate
+     column is the widest and least load-bearing here. */
+  .valid-table th:nth-child(2), .valid-table td:nth-child(2),
+  .valid-table th:nth-child(5), .valid-table td:nth-child(5),
+  .valid-table th:nth-child(6), .valid-table td:nth-child(6) { display: none; }
 }
