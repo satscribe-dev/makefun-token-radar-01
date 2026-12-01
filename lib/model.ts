@@ -1,4 +1,4 @@
-// Token Radar's value model (radar-6): one snapshot of the protocol universe in, one ranked
+// Token Radar's value model (radar-7): one snapshot of the protocol universe in, one ranked
 // board out. Written from scratch for this entry: the model is fit from the snapshot's own
 // figures at run time, never from a hand-kept list of names.
 //
@@ -15,7 +15,13 @@
 //                 of token-bearing on standardized 7-day change, same pattern as the age
 //                 slope: in this snapshot fast recent growth marks protocols that have
 //                 not launched yet, so the slope is negative and fast growers score
-//                 lower on launch likelihood).
+//                 lower on launch likelihood), times a chain-rate adjustment (the smoothed
+//                 token rate of the protocol's first chain — chains cut across categories,
+//                 so unlike the category terms this one still varies inside a held-out
+//                 category fold), times a chains-count adjustment (a one-variable logistic
+//                 fit of token-bearing on how many chains the protocol runs on — a
+//                 protocol live on many chains reads differently from a single-chain
+//                 one, and the count is a field of its own record).
 //   peer_ratio  = the median market-cap-per-TVL-dollar of the token-bearing peers in its
 //                 category (winsorized), or the whole field's median where a category has
 //                 too few launched peers to speak for itself.
@@ -76,6 +82,12 @@ export interface ModelConstants {
   min_peers_for_category: number;
   /** How many TVL quartiles a category's protocols are split into for the peer-relative-size term. */
   rel_quartiles: number;
+  /** The chain-rate multiplier is clamped to this band (a reciprocal pair: ÷1.33..×1.33). */
+  chain_rate_floor: number;
+  chain_rate_cap: number;
+  /** The chains-count multiplier is clamped to this band (a reciprocal pair: ÷1.25..×1.25). */
+  nchains_floor: number;
+  nchains_cap: number;
 }
 
 export const MODEL: ModelConstants = {
@@ -90,6 +102,10 @@ export const MODEL: ModelConstants = {
   ratio_clip_high: 50,
   min_peers_for_category: 3,
   rel_quartiles: 4,
+  chain_rate_floor: 0.75,
+  chain_rate_cap: 1.33,
+  nchains_floor: 0.8,
+  nchains_cap: 1.25,
 };
 
 /** The age-slope fit: fixed gradient-descent steps and step size, so the fit is deterministic. */
@@ -100,8 +116,12 @@ const AGE_SLOPE_LR = 0.05;
 const GROWTH_SLOPE_ITERS = 300;
 const GROWTH_SLOPE_LR = 0.05;
 
+/** The chains-count slope fit: same pattern as the age slope, on standardized chain count. */
+const NCHAINS_SLOPE_ITERS = 300;
+const NCHAINS_SLOPE_LR = 0.05;
+
 /** The model's version label: the dashboard names it. */
-export const MODEL_VERSION = 'radar-6';
+export const MODEL_VERSION = 'radar-7';
 
 /** How many live-token protocols the live lane carries, by market cap. */
 export const LIVE_ROWS = 144;
@@ -290,14 +310,20 @@ function tvlBand(p: SnapshotProtocol): string {
   return 'tvl11+';
 }
 
-/** Which age band a protocol sits in: unknown, or under 90 days, under a year, under two, under three, older. */
+/** Which age band a protocol sits in: unknown, or under 30 days, under 90, under 180,
+ * under a year, under two, under three, under five, older. The young bands are split
+ * finer than radar-6's — most protocols cluster in their first year, and one wide
+ * under-a-year band cannot tell a month-old protocol from an eleven-month one. */
 function ageBand(age: number | null): string {
   if (age === null) return 'age?';
-  if (age < 90) return 'age<90d';
-  if (age < 365) return 'age90-365d';
+  if (age < 30) return 'age<30d';
+  if (age < 90) return 'age30-90d';
+  if (age < 180) return 'age90-180d';
+  if (age < 365) return 'age180-365d';
   if (age < 730) return 'age1-2y';
   if (age < 1095) return 'age2-3y';
-  return 'age3y+';
+  if (age < 1825) return 'age3-5y';
+  return 'age5y+';
 }
 
 /**
@@ -329,17 +355,24 @@ export interface OddsFit {
   age_slopes: Record<string, number>;
   /** the growth-slope fit: logistic slope on standardized clamped 7-day change, with its mean and spread */
   growth_slope: { b: number; mu: number; sd: number };
+  /** the smoothed token rate of each first chain */
+  chain_rates: Record<string, number>;
+  /** the chains-count slope fit: logistic slope on standardized chain count, with its mean and spread */
+  nchains_slope: { b: number; mu: number; sd: number };
 }
 
 /**
  * One protocol's odds from a fit's rates alone: the token rate of its TVL band and age band,
  * adjusted by its category's own rate, by its TVL quartile inside its category, and by the
  * age slope of its own category (falling back to the field's slope for a category the fit
- * never saw). This is the only way a protocol the fit never saw is scored — a per-slug lookup
+ * never saw), by the growth slope, by the token rate of its first chain, and by a slope on
+ * how many chains it runs on. This is the only way a protocol the fit never saw is scored — a per-slug lookup
  * would fall back to the same constant for every held-out row and the validation would be
  * vacuous. fitOdds builds its map with this function, so the board and the held-out checks
  * score by the same arithmetic. A category the fit never saw falls back to the field's rate
- * for the category and relative-size terms, so the board and the checks never invent a rate.
+ * for the category and relative-size terms, so the board and the checks never invent a rate —
+ * but the chain-rate and chains-count terms still vary inside a held-out category, because
+ * chains cut across categories and the count is a field of the protocol's own record.
  */
 export function oddsFromFit(p: SnapshotProtocol, fit: OddsFit, asOf: string, model: ModelConstants = MODEL): number {
   const cell = `${tvlBand(p)}|${ageBand(ageDays(asOf, p.listed_at))}`;
@@ -351,7 +384,9 @@ export function oddsFromFit(p: SnapshotProtocol, fit: OddsFit, asOf: string, mod
   const relMult = clamp(relRate / fit.base_rate, model.category_floor, model.category_cap);
   const ageMult = ageMultiplier(p, fit, asOf, model);
   const growthMult = growthSlopeMultiplier(p, fit.growth_slope, model);
-  return softCapOdds(cellRate * catMult * relMult * ageMult * growthMult);
+  const chainMult = chainRateMultiplier(p, fit, model);
+  const nchainsMult = nchainsMultiplier(p, fit.nchains_slope, model);
+  return softCapOdds(cellRate * catMult * relMult * ageMult * growthMult * chainMult * nchainsMult);
 }
 
 /**
@@ -536,6 +571,70 @@ function growthSlopeMultiplier(p: SnapshotProtocol, slope: { b: number; mu: numb
   return clamp(Math.exp(slope.b * z), model.category_floor, model.category_cap);
 }
 
+/**
+ * The chains-count slope: a one-variable logistic fit of token-bearing on standardized
+ * chain count, by plain gradient descent with fixed steps, so the fit is deterministic —
+ * the same pattern as the age and growth slopes. A protocol live on many chains reads
+ * differently from a single-chain one, and the count is a field of its own record, so
+ * the term varies inside a held-out category fold. Returns the slope and the
+ * standardizing mean and spread of the fit's chain counts.
+ */
+export function fitNChainsSlope(protocols: SnapshotProtocol[]): { b: number; mu: number; sd: number } {
+  const points: { z0: number; label: number }[] = [];
+  const counts: number[] = [];
+  for (const p of protocols) {
+    const n = p.chains.length;
+    counts.push(n);
+    points.push({ z0: n, label: isPreToken(p) ? 0 : 1 });
+  }
+  const mu = counts.length > 0 ? counts.reduce((a, b) => a + b, 0) / counts.length : 0;
+  const sd = counts.length > 0 ? Math.sqrt(counts.reduce((a, b) => a + (b - mu) * (b - mu), 0) / counts.length) || 1 : 1;
+  let a0 = 0;
+  let b = 0;
+  for (let iter = 0; iter < NCHAINS_SLOPE_ITERS; iter++) {
+    let ga = 0;
+    let gb = 0;
+    for (const pt of points) {
+      const z = (pt.z0 - mu) / sd;
+      const lin = Math.max(-30, Math.min(30, a0 + b * z));
+      const pr = 1 / (1 + Math.exp(-lin));
+      ga += pr - pt.label;
+      gb += (pr - pt.label) * z;
+    }
+    a0 -= (NCHAINS_SLOPE_LR * ga) / points.length;
+    b -= (NCHAINS_SLOPE_LR * gb) / points.length;
+  }
+  return { b, mu, sd };
+}
+
+/** The first chain a protocol names, or 'Other' when it names none. */
+function firstChain(p: SnapshotProtocol): string {
+  return p.chains.length > 0 ? p.chains[0]! : 'Other';
+}
+
+/**
+ * The chain-rate adjustment for one protocol: its first chain's smoothed token rate
+ * against the field's, clamped to the model's chain-rate band. The band is a reciprocal
+ * pair (÷1.33..×1.33): the term can move odds by a third either way, never more — a
+ * chain whose rate is genuinely low (Bitcoin's protocols launch less often) still
+ * demotes its rows, but one chain cannot sink or lift a row on its own.
+ */
+function chainRateMultiplier(p: SnapshotProtocol, fit: OddsFit, model: ModelConstants): number {
+  const rate = fit.chain_rates[firstChain(p)] ?? fit.base_rate;
+  return clamp(rate / fit.base_rate, model.chain_rate_floor, model.chain_rate_cap);
+}
+
+/**
+ * The chains-count adjustment for one protocol: exp(slope x standardized chain count),
+ * clamped to the model's chains-count band. The band is a reciprocal pair (÷1.25..×1.25):
+ * the raw count runs to the hundreds, and without the cap a 45-chain protocol would
+ * ride the slope to twice the odds on this term alone — the cap keeps the tail honest.
+ */
+function nchainsMultiplier(p: SnapshotProtocol, slope: { b: number; mu: number; sd: number }, model: ModelConstants): number {
+  const z = (p.chains.length - slope.mu) / slope.sd;
+  return clamp(Math.exp(slope.b * z), model.nchains_floor, model.nchains_cap);
+}
+
 export function fitOdds(protocols: SnapshotProtocol[], asOf: string, model: ModelConstants = MODEL): OddsFit {
   const tokenBearing = protocols.filter((p) => !isPreToken(p)).length;
   const baseRate = protocols.length > 0 ? tokenBearing / protocols.length : model.smoothing_prior;
@@ -580,6 +679,15 @@ export function fitOdds(protocols: SnapshotProtocol[], asOf: string, model: Mode
   for (const [key, r] of rels) relRates[key] = round4(smooth(r.k, r.n));
 
   const ageSlope = fitAgeSlope(protocols, asOf);
+  const chainRates: Record<string, number> = {};
+  const chains = new Map<string, { k: number; n: number }>();
+  for (const p of protocols) {
+    const c = chains.get(firstChain(p)) ?? { k: 0, n: 0 };
+    c.n += 1;
+    if (!isPreToken(p)) c.k += 1;
+    chains.set(firstChain(p), c);
+  }
+  for (const [key, c] of chains) chainRates[key] = round4(smooth(c.k, c.n));
   const fit: OddsFit = {
     odds: new Map(),
     base_rate: round4(baseRate),
@@ -590,6 +698,8 @@ export function fitOdds(protocols: SnapshotProtocol[], asOf: string, model: Mode
     age_slope: ageSlope,
     age_slopes: fitAgeSlopesByCategory(protocols, asOf, ageSlope),
     growth_slope: fitGrowthSlope(protocols, model),
+    chain_rates: chainRates,
+    nchains_slope: fitNChainsSlope(protocols),
   };
   for (const p of protocols) fit.odds.set(p.slug, oddsFromFit(p, fit, asOf, model));
   return fit;

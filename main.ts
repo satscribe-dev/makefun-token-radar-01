@@ -1,4 +1,4 @@
-// Token Radar (radar-6): the entry's program (Node 22, standard library only).
+// Token Radar (radar-7): the entry's program (Node 22, standard library only).
 //
 // It reads the sealed snapshot from /input/snapshot.json (or --input <file|dir>), scores every
 // pre-token protocol with the model in lib/model.ts, writes the ranked board to
