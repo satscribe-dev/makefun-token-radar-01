@@ -9,18 +9,21 @@ the watchlist rule — 193 of the snapshot's 342 on the 2026-11-14 snapshot — 
 their launch would be worth, each with a costed farm plan — and shows the work: every term of
 the value model is fit from the snapshot itself and tested on protocols the fit never saw.
 
-## The model (radar-5)
+## The model (radar-6)
 
-`implied = round( odds(TVL band, age band, category, peer-relative size, age slope, growth slope) x tvl_usd x peer_ratio(category) x growth )`
+`implied = round( odds(TVL band, age band, category, peer-relative size, per-category age slope, growth slope) x tvl_usd x peer_ratio(category) x growth )`
 
 - **Launch odds** — the token rate of the protocol's TVL band and age band, smoothed toward
   the field's overall rate, adjusted by its category's own smoothed token rate, by the token
   rate of its TVL quartile inside its own category (a protocol big for its category scores
-  above a small one at the same absolute TVL), by an age slope (a one-variable logistic
-  fit of token-bearing on log age), and by a growth slope (a one-variable logistic fit of
-  token-bearing on standardized 7-day change, same pattern as the age slope: in this
-  snapshot fast recent growth marks protocols that have not launched yet, so the slope is
-  negative and fast growers score lower on launch likelihood). Odds are soft-capped —
+  above a small one at the same absolute TVL), by an age slope fit separately for its own
+  category (a one-variable logistic fit of token-bearing on log age, shrunk toward the
+  field's slope by 20 protocols' worth of prior — age reads differently across categories,
+  and the shrinkage keeps small categories from chasing their own noise; a category the
+  fit never saw falls back to the field's slope), and by a growth slope (a one-variable
+  logistic fit of token-bearing on standardized 7-day change, same pattern as the age slope:
+  in this snapshot fast recent growth marks protocols that have not launched yet, so the
+  slope is negative and fast growers score lower on launch likelihood). Odds are soft-capped —
   identity to 0.90, smooth approach to 0.95 — so the strongest rows keep their own order
   instead of piling at one value.
   Fit from the snapshot's 416 token-bearing protocols

@@ -1,4 +1,4 @@
-// Token Radar's value model (radar-2): one snapshot of the protocol universe in, one ranked
+// Token Radar's value model (radar-6): one snapshot of the protocol universe in, one ranked
 // board out. Written from scratch for this entry: the model is fit from the snapshot's own
 // figures at run time, never from a hand-kept list of names.
 //
@@ -8,12 +8,14 @@
 //                 overall rate, times a category adjustment from the peers' own record,
 //                 times a peer-relative-size adjustment (the token rate of its TVL quartile
 //                 inside its own category), times an age-slope adjustment (a one-variable
-//                 logistic fit of token-bearing on log age, so older protocols score higher
-//                 — the snapshot's own record, not a hand-set curve), times a growth-slope
-//                 adjustment (a one-variable logistic fit of token-bearing on standardized
-//                 7-day change, same pattern as the age slope: in this snapshot fast recent
-//                 growth marks protocols that have not launched yet, so the slope is
-//                 negative and fast growers score lower on launch likelihood).
+//                 logistic fit of token-bearing on log age, fit separately for each
+//                 category and shrunk toward the field's slope — age reads differently
+//                 across categories, so one slope for the whole field under-fits both
+//                 sides), times a growth-slope adjustment (a one-variable logistic fit
+//                 of token-bearing on standardized 7-day change, same pattern as the age
+//                 slope: in this snapshot fast recent growth marks protocols that have
+//                 not launched yet, so the slope is negative and fast growers score
+//                 lower on launch likelihood).
 //   peer_ratio  = the median market-cap-per-TVL-dollar of the token-bearing peers in its
 //                 category (winsorized), or the whole field's median where a category has
 //                 too few launched peers to speak for itself.
@@ -99,7 +101,7 @@ const GROWTH_SLOPE_ITERS = 300;
 const GROWTH_SLOPE_LR = 0.05;
 
 /** The model's version label: the dashboard names it. */
-export const MODEL_VERSION = 'radar-5';
+export const MODEL_VERSION = 'radar-6';
 
 /** How many live-token protocols the live lane carries, by market cap. */
 export const LIVE_ROWS = 144;
@@ -304,8 +306,8 @@ function ageBand(age: number | null): string {
  * the category's own smoothed token rate, clamped so no category dominates the fit. Two further
  * adjustments, both fit from the same snapshot: the token rate of the protocol's TVL quartile
  * inside its own category (peer-relative size: a protocol big for its category scores above a
- * small one at the same absolute TVL), and an age slope (a one-variable logistic fit of
- * token-bearing on log age). A protocol's own band, category, relative size and age are the
+ * small one at the same absolute TVL), and a per-category age slope (a one-variable logistic
+ * fit of token-bearing on log age, fit per category and shrunk toward the field's slope). A protocol's own band, category, relative size and age are the
  * only inputs: no name is ever consulted.
  */
 export interface OddsFit {
@@ -323,6 +325,8 @@ export interface OddsFit {
   cat_tvls: Record<string, number[]>;
   /** the age-slope fit: logistic slope on standardized log age, with its mean and spread */
   age_slope: { b: number; mu: number; sd: number };
+  /** the age slope per category, each shrunk toward the field's slope (see fitAgeSlopesByCategory) */
+  age_slopes: Record<string, number>;
   /** the growth-slope fit: logistic slope on standardized clamped 7-day change, with its mean and spread */
   growth_slope: { b: number; mu: number; sd: number };
 }
@@ -330,7 +334,8 @@ export interface OddsFit {
 /**
  * One protocol's odds from a fit's rates alone: the token rate of its TVL band and age band,
  * adjusted by its category's own rate, by its TVL quartile inside its category, and by the
- * age slope. This is the only way a protocol the fit never saw is scored — a per-slug lookup
+ * age slope of its own category (falling back to the field's slope for a category the fit
+ * never saw). This is the only way a protocol the fit never saw is scored — a per-slug lookup
  * would fall back to the same constant for every held-out row and the validation would be
  * vacuous. fitOdds builds its map with this function, so the board and the held-out checks
  * score by the same arithmetic. A category the fit never saw falls back to the field's rate
@@ -344,7 +349,7 @@ export function oddsFromFit(p: SnapshotProtocol, fit: OddsFit, asOf: string, mod
   const relKey = relTvlBucket(p, fit.cat_tvls, model.rel_quartiles);
   const relRate = relKey === null ? fit.base_rate : (fit.rel_rates[relKey] ?? fit.base_rate);
   const relMult = clamp(relRate / fit.base_rate, model.category_floor, model.category_cap);
-  const ageMult = ageMultiplier(p, fit.age_slope, asOf, model);
+  const ageMult = ageMultiplier(p, fit, asOf, model);
   const growthMult = growthSlopeMultiplier(p, fit.growth_slope, model);
   return softCapOdds(cellRate * catMult * relMult * ageMult * growthMult);
 }
@@ -425,11 +430,67 @@ export function fitAgeSlope(protocols: SnapshotProtocol[], asOf: string): { b: n
   return { b, mu, sd };
 }
 
-/** The age-slope adjustment for one protocol: exp(slope x standardized log age), clamped. */
-function ageMultiplier(p: SnapshotProtocol, slope: { b: number; mu: number; sd: number }, asOf: string, model: ModelConstants): number {
+/** The age-slope adjustment for one protocol: exp(slope x standardized log age), clamped.
+ * The slope is its own category's, shrunk toward the field's; a category the fit never
+ * saw falls back to the field's slope. */
+function ageMultiplier(p: SnapshotProtocol, fit: OddsFit, asOf: string, model: ModelConstants): number {
   const age = ageDays(asOf, p.listed_at);
-  const z = age === null ? 0 : (Math.log10(Math.max(1, age)) - slope.mu) / slope.sd;
-  return clamp(Math.exp(slope.b * z), model.category_floor, model.category_cap);
+  const z = age === null ? 0 : (Math.log10(Math.max(1, age)) - fit.age_slope.mu) / fit.age_slope.sd;
+  const b = fit.age_slopes[p.category ?? 'Other'] ?? fit.age_slope.b;
+  return clamp(Math.exp(b * z), model.category_floor, model.category_cap);
+}
+
+/** Shrinkage weight for the per-category age slopes: a category's own fit is pulled toward
+ * the field's slope by this many protocols' worth of prior — the same order as the
+ * smoothing prior (20) the cell and category rates already use. */
+const AGE_SLOPE_SHRINK_K = 20;
+
+/**
+ * The age slope per category: the same one-variable logistic fit as the global age slope,
+ * fit on each category's own protocols with the field's standardizing mean and spread,
+ * then shrunk toward the global slope. Age predicts launch differently across categories —
+ * a DEX that has run two years with no token reads differently from an RWA protocol of
+ * the same age — and the shrinkage keeps small categories from chasing their own noise.
+ * A category the fit never saw has no entry here and falls back to the global slope, so
+ * the held-out category folds score exactly as they did before this change.
+ */
+export function fitAgeSlopesByCategory(
+  protocols: SnapshotProtocol[],
+  asOf: string,
+  global: { b: number; mu: number; sd: number },
+): Record<string, number> {
+  const byCat = new Map<string, SnapshotProtocol[]>();
+  for (const p of protocols) {
+    const list = byCat.get(p.category ?? 'Other') ?? [];
+    list.push(p);
+    byCat.set(p.category ?? 'Other', list);
+  }
+  const out: Record<string, number> = {};
+  for (const [cat, ps] of byCat) {
+    const points: { z0: number | null; label: number }[] = [];
+    for (const p of ps) {
+      const age = ageDays(asOf, p.listed_at);
+      const z0 = age === null ? null : (Math.log10(Math.max(1, age)) - global.mu) / global.sd;
+      points.push({ z0, label: isPreToken(p) ? 0 : 1 });
+    }
+    let a0 = 0;
+    let b = 0;
+    for (let iter = 0; iter < AGE_SLOPE_ITERS; iter++) {
+      let ga = 0;
+      let gb = 0;
+      for (const pt of points) {
+        const z = pt.z0 === null ? 0 : pt.z0;
+        const lin = Math.max(-30, Math.min(30, a0 + b * z));
+        const pr = 1 / (1 + Math.exp(-lin));
+        ga += pr - pt.label;
+        gb += (pr - pt.label) * z;
+      }
+      a0 -= (AGE_SLOPE_LR * ga) / points.length;
+      b -= (AGE_SLOPE_LR * gb) / points.length;
+    }
+    out[cat] = (ps.length * b + AGE_SLOPE_SHRINK_K * global.b) / (ps.length + AGE_SLOPE_SHRINK_K);
+  }
+  return out;
 }
 
 /**
@@ -518,6 +579,7 @@ export function fitOdds(protocols: SnapshotProtocol[], asOf: string, model: Mode
   const relRates: Record<string, number> = {};
   for (const [key, r] of rels) relRates[key] = round4(smooth(r.k, r.n));
 
+  const ageSlope = fitAgeSlope(protocols, asOf);
   const fit: OddsFit = {
     odds: new Map(),
     base_rate: round4(baseRate),
@@ -525,7 +587,8 @@ export function fitOdds(protocols: SnapshotProtocol[], asOf: string, model: Mode
     category_rates: categoryRates,
     rel_rates: relRates,
     cat_tvls: catTvls,
-    age_slope: fitAgeSlope(protocols, asOf),
+    age_slope: ageSlope,
+    age_slopes: fitAgeSlopesByCategory(protocols, asOf, ageSlope),
     growth_slope: fitGrowthSlope(protocols, model),
   };
   for (const p of protocols) fit.odds.set(p.slug, oddsFromFit(p, fit, asOf, model));
