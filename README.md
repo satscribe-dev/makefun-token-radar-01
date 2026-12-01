@@ -9,7 +9,7 @@ the watchlist rule — 193 of the snapshot's 342 on the 2026-11-14 snapshot — 
 their launch would be worth, each with a costed farm plan — and shows the work: every term of
 the value model is fit from the snapshot itself and tested on protocols the fit never saw.
 
-## The model (radar-3)
+## The model (radar-4)
 
 `implied = round( odds(TVL band, age band, category, peer-relative size, age slope) x tvl_usd x peer_ratio(category) x growth )`
 
@@ -17,7 +17,9 @@ the value model is fit from the snapshot itself and tested on protocols the fit 
   the field's overall rate, adjusted by its category's own smoothed token rate, by the token
   rate of its TVL quartile inside its own category (a protocol big for its category scores
   above a small one at the same absolute TVL), and by an age slope (a one-variable logistic
-  fit of token-bearing on log age). Fit from the snapshot's 416 token-bearing protocols
+  fit of token-bearing on log age). Odds are soft-capped — identity to 0.90, smooth approach
+  to 0.95 — so the strongest rows keep their own order instead of piling at one value.
+  Fit from the snapshot's 416 token-bearing protocols
   against the 342 that record none.
 - **Peer value** — the median market-cap-per-TVL-dollar of the launched peers in the same
   category (ratios clipped first so one outlier cannot move it); categories with too few

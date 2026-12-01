@@ -87,7 +87,7 @@ const AGE_SLOPE_ITERS = 300;
 const AGE_SLOPE_LR = 0.05;
 
 /** The model's version label: the dashboard names it. */
-export const MODEL_VERSION = 'radar-3';
+export const MODEL_VERSION = 'radar-4';
 
 /** How many live-token protocols the live lane carries, by market cap. */
 export const LIVE_ROWS = 144;
@@ -323,7 +323,24 @@ export function oddsFromFit(p: SnapshotProtocol, fit: OddsFit, asOf: string, mod
   const relRate = relKey === null ? fit.base_rate : (fit.rel_rates[relKey] ?? fit.base_rate);
   const relMult = clamp(relRate / fit.base_rate, model.category_floor, model.category_cap);
   const ageMult = ageMultiplier(p, fit.age_slope, asOf, model);
-  return clamp(cellRate * catMult * relMult * ageMult, 0.005, 0.95);
+  return softCapOdds(cellRate * catMult * relMult * ageMult);
+}
+
+/**
+ * The soft cap on fitted odds: identity up to 0.90, then a smooth rational approach to
+ * 0.95 that never quite touches it. A hard clamp ties every strong row at exactly 0.95
+ * (fourteen board rows piled on one value in iter-4), so the top of the board ranks on
+ * TVL alone and the held-out checks cannot tell those rows apart. This keeps every
+ * row's own order: strictly increasing, continuous at 0.90, and it spreads a raw range
+ * of 0.95-2.0 across odds 0.9045-0.9344 instead of one point. The floor is untouched:
+ * no measured row sits below 0.005 (board minimum 0.067).
+ */
+function softCapOdds(raw: number): number {
+  if (raw >= 0.9) {
+    const u = raw - 0.9;
+    return 0.9 + 0.05 * (u / (u + 0.5));
+  }
+  return Math.max(raw, 0.005);
 }
 
 /** Insertion point after any equal entries: the quartile of a log10 TVL in a sorted list. */
