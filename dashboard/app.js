@@ -260,9 +260,9 @@
     });
     return el('section', { class: 'panel model' },
       el('h2', { text: 'How implied value is computed' }),
-      el('p', { class: 'sub', text: 'One function scores every row, from the snapshot alone. Launch odds come from the token rate of the protocol\u2019s TVL band and age band, smoothed toward the field\u2019s rate and adjusted by its category\u2019s own rate. Peer value is the median market-cap-per-TVL-dollar of the launched peers in its category. No protocol name is special-cased, and no row is hand-picked.' }),
+      el('p', { class: 'sub', text: 'One function scores every row, from the snapshot alone. Launch odds come from the token rate of the protocol\u2019s TVL band and age band, smoothed toward the field\u2019s rate and adjusted by its category\u2019s own rate, by its TVL quartile inside its category, and by an age slope fit on log age. Peer value is the median market-cap-per-TVL-dollar of the launched peers in its category. No protocol name is special-cased, and no row is hand-picked.' }),
       el('div', { class: 'formula' },
-        'implied = round( odds(TVL band, age band, category) x tvl_usd x peer_ratio(category) x (1 + clamp(change_7d, ' + m.growth_floor + ', ' + m.growth_cap + ') / 100 x ' + m.growth_weight + ') )'
+        'implied = round( odds(TVL band, age band, category, peer-relative size, age slope) x tvl_usd x peer_ratio(category) x (1 + clamp(change_7d, ' + m.growth_floor + ', ' + m.growth_cap + ') / 100 x ' + m.growth_weight + ') )'
       ),
       el('h2', { text: 'Did the model actually predict anything?' }),
       el('p', { class: 'sub', text: 'The odds were fit on one part of the snapshot and tested on protocols the fit never saw. AUC 0.5 is a coin flip; above it, the fit separates protocols that record a token from those that do not.' }),

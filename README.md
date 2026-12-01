@@ -9,13 +9,16 @@ the watchlist rule — 193 of the snapshot's 342 on the 2026-11-14 snapshot — 
 their launch would be worth, each with a costed farm plan — and shows the work: every term of
 the value model is fit from the snapshot itself and tested on protocols the fit never saw.
 
-## The model (radar-2)
+## The model (radar-3)
 
-`implied = round( odds(TVL band, age band, category) x tvl_usd x peer_ratio(category) x growth )`
+`implied = round( odds(TVL band, age band, category, peer-relative size, age slope) x tvl_usd x peer_ratio(category) x growth )`
 
 - **Launch odds** — the token rate of the protocol's TVL band and age band, smoothed toward
-  the field's overall rate, adjusted by its category's own smoothed token rate. Fit from the
-  snapshot's 416 token-bearing protocols against the 342 that record none.
+  the field's overall rate, adjusted by its category's own smoothed token rate, by the token
+  rate of its TVL quartile inside its own category (a protocol big for its category scores
+  above a small one at the same absolute TVL), and by an age slope (a one-variable logistic
+  fit of token-bearing on log age). Fit from the snapshot's 416 token-bearing protocols
+  against the 342 that record none.
 - **Peer value** — the median market-cap-per-TVL-dollar of the launched peers in the same
   category (ratios clipped first so one outlier cannot move it); categories with too few
   launched peers fall back to the field's median.
@@ -24,10 +27,10 @@ the value model is fit from the snapshot itself and tested on protocols the fit 
 ## Validation (computed in the same run, shown on the page)
 
 - **Time split** — odds fit on the older half of the snapshot (by first-listed date), tested
-  on the newer half. Held-out protocols are scored from the fit's cell and category rates,
-  never from a per-protocol lookup, so a fit that only memorized its training rows scores
-  0.5 here. AUC 0.5 is a coin flip; the page shows the measured AUC and the
-  top-decile hit rate.
+  on the newer half. Held-out protocols are scored from the fit's cell, category,
+  peer-relative-size and age-slope terms, never from a per-protocol lookup, so a fit that
+  only memorized its training rows scores 0.5 here. AUC 0.5 is a coin flip; the page shows
+  the measured AUC and the top-decile hit rate.
 - **Noise control** — a deterministic hash of the slug, run through the same test, must fail
   it (AUC near 0.5). If the test cannot tell a real signal from noise, the page says so.
 

@@ -5,7 +5,11 @@
 // How a protocol is scored:
 //   odds        = the fitted chance the protocol records a token one day, from the snapshot
 //                 itself: the token rate of its TVL band and age band, smoothed toward the
-//                 overall rate, times a category adjustment from the peers' own record.
+//                 overall rate, times a category adjustment from the peers' own record,
+//                 times a peer-relative-size adjustment (the token rate of its TVL quartile
+//                 inside its own category), times an age-slope adjustment (a one-variable
+//                 logistic fit of token-bearing on log age, so older protocols score higher
+//                 — the snapshot's own record, not a hand-set curve).
 //   peer_ratio  = the median market-cap-per-TVL-dollar of the token-bearing peers in its
 //                 category (winsorized), or the whole field's median where a category has
 //                 too few launched peers to speak for itself.
@@ -60,6 +64,8 @@ export interface ModelConstants {
   ratio_clip_low: number;
   ratio_clip_high: number;
   min_peers_for_category: number;
+  /** How many TVL quartiles a category's protocols are split into for the peer-relative-size term. */
+  rel_quartiles: number;
 }
 
 export const MODEL: ModelConstants = {
@@ -73,10 +79,15 @@ export const MODEL: ModelConstants = {
   ratio_clip_low: 0.01,
   ratio_clip_high: 50,
   min_peers_for_category: 3,
+  rel_quartiles: 4,
 };
 
+/** The age-slope fit: fixed gradient-descent steps and step size, so the fit is deterministic. */
+const AGE_SLOPE_ITERS = 300;
+const AGE_SLOPE_LR = 0.05;
+
 /** The model's version label: the dashboard names it. */
-export const MODEL_VERSION = 'radar-2';
+export const MODEL_VERSION = 'radar-3';
 
 /** How many live-token protocols the live lane carries, by market cap. */
 export const LIVE_ROWS = 144;
@@ -270,8 +281,12 @@ function ageBand(age: number | null): string {
 /**
  * The fitted launch odds for every protocol, from the snapshot alone. The token rate of each
  * (TVL band x age band) cell is smoothed toward the field's overall token rate, then adjusted by
- * the category's own smoothed token rate, clamped so no category dominates the fit. A protocol's
- * own band and category are the only inputs: no name is ever consulted.
+ * the category's own smoothed token rate, clamped so no category dominates the fit. Two further
+ * adjustments, both fit from the same snapshot: the token rate of the protocol's TVL quartile
+ * inside its own category (peer-relative size: a protocol big for its category scores above a
+ * small one at the same absolute TVL), and an age slope (a one-variable logistic fit of
+ * token-bearing on log age). A protocol's own band, category, relative size and age are the
+ * only inputs: no name is ever consulted.
  */
 export interface OddsFit {
   /** odds by slug */
@@ -282,21 +297,99 @@ export interface OddsFit {
   cell_rates: Record<string, number>;
   /** the smoothed token rate of each category */
   category_rates: Record<string, number>;
+  /** the smoothed token rate of each TVL quartile inside a category (key `category|q0..q3`) */
+  rel_rates: Record<string, number>;
+  /** each category's protocols' log10 TVL, sorted, for the quartile lookup */
+  cat_tvls: Record<string, number[]>;
+  /** the age-slope fit: logistic slope on standardized log age, with its mean and spread */
+  age_slope: { b: number; mu: number; sd: number };
 }
 
 /**
  * One protocol's odds from a fit's rates alone: the token rate of its TVL band and age band,
- * adjusted by its category's own rate. This is the only way a protocol the fit never saw is
- * scored — a per-slug lookup would fall back to the same constant for every held-out row and
- * the validation would be vacuous. fitOdds builds its map with this function, so the board
- * and the held-out checks score by the same arithmetic.
+ * adjusted by its category's own rate, by its TVL quartile inside its category, and by the
+ * age slope. This is the only way a protocol the fit never saw is scored — a per-slug lookup
+ * would fall back to the same constant for every held-out row and the validation would be
+ * vacuous. fitOdds builds its map with this function, so the board and the held-out checks
+ * score by the same arithmetic. A category the fit never saw falls back to the field's rate
+ * for the category and relative-size terms, so the board and the checks never invent a rate.
  */
 export function oddsFromFit(p: SnapshotProtocol, fit: OddsFit, asOf: string, model: ModelConstants = MODEL): number {
   const cell = `${tvlBand(p)}|${ageBand(ageDays(asOf, p.listed_at))}`;
   const cellRate = fit.cell_rates[cell] ?? fit.base_rate;
   const catRate = fit.category_rates[p.category ?? 'Other'] ?? fit.base_rate;
   const catMult = clamp(catRate / fit.base_rate, model.category_floor, model.category_cap);
-  return clamp(cellRate * catMult, 0.005, 0.95);
+  const relKey = relTvlBucket(p, fit.cat_tvls, model.rel_quartiles);
+  const relRate = relKey === null ? fit.base_rate : (fit.rel_rates[relKey] ?? fit.base_rate);
+  const relMult = clamp(relRate / fit.base_rate, model.category_floor, model.category_cap);
+  const ageMult = ageMultiplier(p, fit.age_slope, asOf, model);
+  return clamp(cellRate * catMult * relMult * ageMult, 0.005, 0.95);
+}
+
+/** Insertion point after any equal entries: the quartile of a log10 TVL in a sorted list. */
+function bisectRight(values: number[], x: number): number {
+  let lo = 0;
+  let hi = values.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (values[mid]! <= x) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/**
+ * Which TVL quartile a protocol sits in among its own category's protocols, or null when the
+ * fit never saw its category: `category|q0` .. `category|q3`. Quartiles are cut on the fit's
+ * own log10 TVL list, so a held-out category cannot borrow a rate it never earned.
+ */
+function relTvlBucket(p: SnapshotProtocol, catTvls: Record<string, number[]>, quartiles: number): string | null {
+  const list = catTvls[p.category ?? 'Other'];
+  if (list === undefined || list.length === 0) return null;
+  const q = bisectRight(list, Math.log10(Math.max(1, p.tvl_usd))) / list.length;
+  return `${p.category ?? 'Other'}|q${Math.min(quartiles - 1, Math.floor(q * quartiles))}`;
+}
+
+/**
+ * The age slope: a one-variable logistic fit of token-bearing on standardized log age, by
+ * plain gradient descent with fixed steps, so the fit is deterministic. Protocols with no
+ * listed date sit at the mean (z = 0) and pull neither way. Returns the slope and the
+ * standardizing mean and spread of the fit's log ages.
+ */
+export function fitAgeSlope(protocols: SnapshotProtocol[], asOf: string): { b: number; mu: number; sd: number } {
+  const points: { z0: number | null; label: number }[] = [];
+  const logs: number[] = [];
+  for (const p of protocols) {
+    const age = ageDays(asOf, p.listed_at);
+    const logAge = age === null ? null : Math.log10(Math.max(1, age));
+    if (logAge !== null) logs.push(logAge);
+    points.push({ z0: logAge, label: isPreToken(p) ? 0 : 1 });
+  }
+  const mu = logs.length > 0 ? logs.reduce((a, b) => a + b, 0) / logs.length : 0;
+  const sd = logs.length > 0 ? Math.sqrt(logs.reduce((a, b) => a + (b - mu) * (b - mu), 0) / logs.length) || 1 : 1;
+  let a0 = 0;
+  let b = 0;
+  for (let iter = 0; iter < AGE_SLOPE_ITERS; iter++) {
+    let ga = 0;
+    let gb = 0;
+    for (const pt of points) {
+      const z = pt.z0 === null ? 0 : (pt.z0 - mu) / sd;
+      const lin = Math.max(-30, Math.min(30, a0 + b * z));
+      const pr = 1 / (1 + Math.exp(-lin));
+      ga += pr - pt.label;
+      gb += (pr - pt.label) * z;
+    }
+    a0 -= (AGE_SLOPE_LR * ga) / points.length;
+    b -= (AGE_SLOPE_LR * gb) / points.length;
+  }
+  return { b, mu, sd };
+}
+
+/** The age-slope adjustment for one protocol: exp(slope x standardized log age), clamped. */
+function ageMultiplier(p: SnapshotProtocol, slope: { b: number; mu: number; sd: number }, asOf: string, model: ModelConstants): number {
+  const age = ageDays(asOf, p.listed_at);
+  const z = age === null ? 0 : (Math.log10(Math.max(1, age)) - slope.mu) / slope.sd;
+  return clamp(Math.exp(slope.b * z), model.category_floor, model.category_cap);
 }
 
 export function fitOdds(protocols: SnapshotProtocol[], asOf: string, model: ModelConstants = MODEL): OddsFit {
@@ -323,7 +416,34 @@ export function fitOdds(protocols: SnapshotProtocol[], asOf: string, model: Mode
   const categoryRates: Record<string, number> = {};
   for (const [key, g] of cats) categoryRates[key] = round4(smooth(g.k, g.n));
 
-  const fit: OddsFit = { odds: new Map(), base_rate: round4(baseRate), cell_rates: cellRates, category_rates: categoryRates };
+  const catTvls: Record<string, number[]> = {};
+  for (const p of protocols) {
+    const list = catTvls[p.category ?? 'Other'] ?? [];
+    list.push(Math.log10(Math.max(1, p.tvl_usd)));
+    catTvls[p.category ?? 'Other'] = list;
+  }
+  for (const list of Object.values(catTvls)) list.sort((a, b) => a - b);
+  const rels = new Map<string, { k: number; n: number }>();
+  for (const p of protocols) {
+    const key = relTvlBucket(p, catTvls, model.rel_quartiles);
+    if (key === null) continue;
+    const r = rels.get(key) ?? { k: 0, n: 0 };
+    r.n += 1;
+    if (!isPreToken(p)) r.k += 1;
+    rels.set(key, r);
+  }
+  const relRates: Record<string, number> = {};
+  for (const [key, r] of rels) relRates[key] = round4(smooth(r.k, r.n));
+
+  const fit: OddsFit = {
+    odds: new Map(),
+    base_rate: round4(baseRate),
+    cell_rates: cellRates,
+    category_rates: categoryRates,
+    rel_rates: relRates,
+    cat_tvls: catTvls,
+    age_slope: fitAgeSlope(protocols, asOf),
+  };
   for (const p of protocols) fit.odds.set(p.slug, oddsFromFit(p, fit, asOf, model));
   return fit;
 }
