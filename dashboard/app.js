@@ -260,9 +260,9 @@
     });
     return el('section', { class: 'panel model' },
       el('h2', { text: 'How implied value is computed' }),
-      el('p', { class: 'sub', text: 'One function scores every row, from the snapshot alone. Launch odds come from the token rate of the protocol\u2019s TVL band and age band, smoothed toward the field\u2019s rate and adjusted by its category\u2019s own rate, by its TVL quartile inside its category, and by an age slope fit on log age. Peer value is the median market-cap-per-TVL-dollar of the launched peers in its category. No protocol name is special-cased, and no row is hand-picked.' }),
+      el('p', { class: 'sub', text: 'One function scores every row, from the snapshot alone. Launch odds come from the token rate of the protocol\u2019s TVL band and age band, smoothed toward the field\u2019s rate and adjusted by its category\u2019s own rate, by its TVL quartile inside its category, by an age slope fit on log age, and by a growth slope fit on 7-day change. Peer value is the median market-cap-per-TVL-dollar of the launched peers in its category. No protocol name is special-cased, and no row is hand-picked.' }),
       el('div', { class: 'formula' },
-        'implied = round( odds(TVL band, age band, category, peer-relative size, age slope) x tvl_usd x peer_ratio(category) x (1 + clamp(change_7d, ' + m.growth_floor + ', ' + m.growth_cap + ') / 100 x ' + m.growth_weight + ') )'
+        'implied = round( odds(TVL band, age band, category, peer-relative size, age slope, growth slope) x tvl_usd x peer_ratio(category) x (1 + clamp(change_7d, ' + m.growth_floor + ', ' + m.growth_cap + ') / 100 x ' + m.growth_weight + ') )'
       ),
       el('h2', { text: 'Did the model actually predict anything?' }),
       el('p', { class: 'sub', text: 'The odds were fit on one part of the snapshot and tested on protocols the fit never saw. AUC 0.5 is a coin flip; above it, the fit separates protocols that record a token from those that do not.' }),
@@ -290,8 +290,9 @@
     writeHash();
     dialog.textContent = '';
     var recomputed = impliedOf(row);
-    // The terms above are rounded to four decimals, so a recompute from them lands within
-    // 0.1% of the board's full-precision value: only a larger gap means stale data.
+    // The stored terms are rounded (odds to six decimals, the rest to four), so a recompute
+    // from them lands within 0.1% of the board's full-precision value: only a larger gap
+    // means stale data.
     var recomputeDiff = Math.abs(recomputed - row.implied_value_usd) / Math.max(1, Math.abs(row.implied_value_usd));
     var recomputeOk = recomputeDiff <= 0.001;
     var steps = row.farm_steps || [];
@@ -314,7 +315,7 @@
         el('div', null, el('span', { text: 'Growth multiplier' }), el('b', { class: 'num', text: String(row.growth_multiplier) })),
         el('div', null, el('span', { text: 'Implied value' }), el('b', { class: 'num', text: fmtUsd(row.implied_value_usd) }))
       ),
-      el('p', { class: 'sub', text: 'Model ' + DATA.model_version + ': the same function scores every protocol. The page recomputes this row as ' + fmtUsd(recomputed) + (recomputeOk ? ', the same number board.json carries (the terms above are rounded to four decimals, so a recompute within 0.1% counts as the same).' : ', which differs from the board by ' + fmtUsd(Math.abs(recomputed - row.implied_value_usd)) + ' ' + (recomputed > row.implied_value_usd ? 'above' : 'below') + ' it: the data would be stale.') + ' This is an estimate, not a price.' })
+      el('p', { class: 'sub', text: 'Model ' + DATA.model_version + ': the same function scores every protocol. The page recomputes this row as ' + fmtUsd(recomputed) + (recomputeOk ? ', the same number board.json carries (the terms above are rounded, so a recompute within 0.1% counts as the same).' : ', which differs from the board by ' + fmtUsd(Math.abs(recomputed - row.implied_value_usd)) + ' ' + (recomputed > row.implied_value_usd ? 'above' : 'below') + ' it: the data would be stale.') + ' This is an estimate, not a price.' })
     ));
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Farm plan (' + steps.length + ' steps)' }),

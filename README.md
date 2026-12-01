@@ -9,28 +9,34 @@ the watchlist rule — 193 of the snapshot's 342 on the 2026-11-14 snapshot — 
 their launch would be worth, each with a costed farm plan — and shows the work: every term of
 the value model is fit from the snapshot itself and tested on protocols the fit never saw.
 
-## The model (radar-4)
+## The model (radar-5)
 
-`implied = round( odds(TVL band, age band, category, peer-relative size, age slope) x tvl_usd x peer_ratio(category) x growth )`
+`implied = round( odds(TVL band, age band, category, peer-relative size, age slope, growth slope) x tvl_usd x peer_ratio(category) x growth )`
 
 - **Launch odds** — the token rate of the protocol's TVL band and age band, smoothed toward
   the field's overall rate, adjusted by its category's own smoothed token rate, by the token
   rate of its TVL quartile inside its own category (a protocol big for its category scores
-  above a small one at the same absolute TVL), and by an age slope (a one-variable logistic
-  fit of token-bearing on log age). Odds are soft-capped — identity to 0.90, smooth approach
-  to 0.95 — so the strongest rows keep their own order instead of piling at one value.
+  above a small one at the same absolute TVL), by an age slope (a one-variable logistic
+  fit of token-bearing on log age), and by a growth slope (a one-variable logistic fit of
+  token-bearing on standardized 7-day change, same pattern as the age slope: in this
+  snapshot fast recent growth marks protocols that have not launched yet, so the slope is
+  negative and fast growers score lower on launch likelihood). Odds are soft-capped —
+  identity to 0.90, smooth approach to 0.95 — so the strongest rows keep their own order
+  instead of piling at one value.
   Fit from the snapshot's 416 token-bearing protocols
   against the 342 that record none.
 - **Peer value** — the median market-cap-per-TVL-dollar of the launched peers in the same
   category (ratios clipped first so one outlier cannot move it); categories with too few
   launched peers fall back to the field's median.
-- **Growth** — `1 + clamp(change_7d, -60, 120) / 100 x 0.5`.
+- **Growth** — `1 + clamp(change_7d, -60, 120) / 100 x 0.5`. This prices how fast the
+  protocol is growing, not how likely it is to have launched, so the fitted growth slope
+  is not applied here as well — that would count the same signal twice.
 
 ## Validation (computed in the same run, shown on the page)
 
 - **Time split** — odds fit on the older half of the snapshot (by first-listed date), tested
   on the newer half. Held-out protocols are scored from the fit's cell, category,
-  peer-relative-size and age-slope terms, never from a per-protocol lookup, so a fit that
+  peer-relative-size, age-slope and growth-slope terms, never from a per-protocol lookup, so a fit that
   only memorized its training rows scores 0.5 here. AUC 0.5 is a coin flip; the page shows
   the measured AUC and the top-decile hit rate.
 - **Noise control** — a deterministic hash of the slug, run through the same test, must fail

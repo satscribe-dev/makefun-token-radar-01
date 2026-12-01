@@ -9,11 +9,19 @@
 //                 times a peer-relative-size adjustment (the token rate of its TVL quartile
 //                 inside its own category), times an age-slope adjustment (a one-variable
 //                 logistic fit of token-bearing on log age, so older protocols score higher
-//                 — the snapshot's own record, not a hand-set curve).
+//                 — the snapshot's own record, not a hand-set curve), times a growth-slope
+//                 adjustment (a one-variable logistic fit of token-bearing on standardized
+//                 7-day change, same pattern as the age slope: in this snapshot fast recent
+//                 growth marks protocols that have not launched yet, so the slope is
+//                 negative and fast growers score lower on launch likelihood).
 //   peer_ratio  = the median market-cap-per-TVL-dollar of the token-bearing peers in its
 //                 category (winsorized), or the whole field's median where a category has
 //                 too few launched peers to speak for itself.
-//   growth      = 1 + clamp(change_7d, -60, 120) / 100 x 0.5
+//   growth      = 1 + clamp(change_7d, -60, 120) / 100 x 0.5 — the value-trajectory term
+//                 in implied value, kept as a hand-set band on purpose: it prices how fast
+//                 the protocol is growing, not how likely it is to have launched, so the
+//                 fitted (negative) growth slope is not applied here as well — that would
+//                 count the same signal twice.
 //   implied     = max(1, round(odds x tvl_usd x peer_ratio x growth))
 //
 // The board ranks the pre-token protocols that pass the watchlist rule — no token on
@@ -86,8 +94,12 @@ export const MODEL: ModelConstants = {
 const AGE_SLOPE_ITERS = 300;
 const AGE_SLOPE_LR = 0.05;
 
+/** The growth-slope fit: same pattern as the age slope, on standardized 7-day change. */
+const GROWTH_SLOPE_ITERS = 300;
+const GROWTH_SLOPE_LR = 0.05;
+
 /** The model's version label: the dashboard names it. */
-export const MODEL_VERSION = 'radar-4';
+export const MODEL_VERSION = 'radar-5';
 
 /** How many live-token protocols the live lane carries, by market cap. */
 export const LIVE_ROWS = 144;
@@ -257,6 +269,14 @@ function clamp(n: number, low: number, high: number): number {
 
 const round4 = (n: number): number => Math.round(n * 1e4) / 1e4;
 
+/**
+ * Launch odds are stored to six decimals, not four: the dialog recomputes a row's implied
+ * value from the stored terms and calls it stale past 0.1%, and four decimals cannot carry
+ * a small odds faithfully — rounding 0.0367 to four places alone is a 0.14% error. Six
+ * places keep the recompute within 0.01% for every row on the board.
+ */
+const round6 = (n: number): number => Math.round(n * 1e6) / 1e6;
+
 /** Which TVL band a protocol sits in: log10 of TVL, in whole-dollar bands. */
 function tvlBand(p: SnapshotProtocol): string {
   const log = Math.log10(Math.max(1, p.tvl_usd));
@@ -303,6 +323,8 @@ export interface OddsFit {
   cat_tvls: Record<string, number[]>;
   /** the age-slope fit: logistic slope on standardized log age, with its mean and spread */
   age_slope: { b: number; mu: number; sd: number };
+  /** the growth-slope fit: logistic slope on standardized clamped 7-day change, with its mean and spread */
+  growth_slope: { b: number; mu: number; sd: number };
 }
 
 /**
@@ -323,7 +345,8 @@ export function oddsFromFit(p: SnapshotProtocol, fit: OddsFit, asOf: string, mod
   const relRate = relKey === null ? fit.base_rate : (fit.rel_rates[relKey] ?? fit.base_rate);
   const relMult = clamp(relRate / fit.base_rate, model.category_floor, model.category_cap);
   const ageMult = ageMultiplier(p, fit.age_slope, asOf, model);
-  return softCapOdds(cellRate * catMult * relMult * ageMult);
+  const growthMult = growthSlopeMultiplier(p, fit.growth_slope, model);
+  return softCapOdds(cellRate * catMult * relMult * ageMult * growthMult);
 }
 
 /**
@@ -409,6 +432,49 @@ function ageMultiplier(p: SnapshotProtocol, slope: { b: number; mu: number; sd: 
   return clamp(Math.exp(slope.b * z), model.category_floor, model.category_cap);
 }
 
+/**
+ * The growth slope: a one-variable logistic fit of token-bearing on standardized 7-day
+ * change, by plain gradient descent with fixed steps, so the fit is deterministic — the
+ * same pattern as the age slope. Change is clamped to the model's growth band first, so
+ * one explosive week cannot move the fit; protocols with no 7-day change sit at the mean
+ * (z = 0) and pull neither way. Returns the slope and the standardizing mean and spread
+ * of the fit's clamped changes.
+ */
+export function fitGrowthSlope(protocols: SnapshotProtocol[], model: ModelConstants = MODEL): { b: number; mu: number; sd: number } {
+  const points: { z0: number | null; label: number }[] = [];
+  const changes: number[] = [];
+  for (const p of protocols) {
+    const change = p.change_7d === null ? null : clamp(finite(p.change_7d, 0), model.growth_floor, model.growth_cap);
+    if (change !== null) changes.push(change);
+    points.push({ z0: change, label: isPreToken(p) ? 0 : 1 });
+  }
+  const mu = changes.length > 0 ? changes.reduce((a, b) => a + b, 0) / changes.length : 0;
+  const sd = changes.length > 0 ? Math.sqrt(changes.reduce((a, b) => a + (b - mu) * (b - mu), 0) / changes.length) || 1 : 1;
+  let a0 = 0;
+  let b = 0;
+  for (let iter = 0; iter < GROWTH_SLOPE_ITERS; iter++) {
+    let ga = 0;
+    let gb = 0;
+    for (const pt of points) {
+      const z = pt.z0 === null ? 0 : (pt.z0 - mu) / sd;
+      const lin = Math.max(-30, Math.min(30, a0 + b * z));
+      const pr = 1 / (1 + Math.exp(-lin));
+      ga += pr - pt.label;
+      gb += (pr - pt.label) * z;
+    }
+    a0 -= (GROWTH_SLOPE_LR * ga) / points.length;
+    b -= (GROWTH_SLOPE_LR * gb) / points.length;
+  }
+  return { b, mu, sd };
+}
+
+/** The growth-slope adjustment for one protocol: exp(slope x standardized 7-day change), clamped. */
+function growthSlopeMultiplier(p: SnapshotProtocol, slope: { b: number; mu: number; sd: number }, model: ModelConstants): number {
+  const change = p.change_7d === null ? null : clamp(finite(p.change_7d, 0), model.growth_floor, model.growth_cap);
+  const z = change === null ? 0 : (change - slope.mu) / slope.sd;
+  return clamp(Math.exp(slope.b * z), model.category_floor, model.category_cap);
+}
+
 export function fitOdds(protocols: SnapshotProtocol[], asOf: string, model: ModelConstants = MODEL): OddsFit {
   const tokenBearing = protocols.filter((p) => !isPreToken(p)).length;
   const baseRate = protocols.length > 0 ? tokenBearing / protocols.length : model.smoothing_prior;
@@ -460,6 +526,7 @@ export function fitOdds(protocols: SnapshotProtocol[], asOf: string, model: Mode
     rel_rates: relRates,
     cat_tvls: catTvls,
     age_slope: fitAgeSlope(protocols, asOf),
+    growth_slope: fitGrowthSlope(protocols, model),
   };
   for (const p of protocols) fit.odds.set(p.slug, oddsFromFit(p, fit, asOf, model));
   return fit;
@@ -520,7 +587,7 @@ export function impliedValue(
   const peerRatio = ratios.by_category[p.category ?? 'Other'] ?? ratios.overall;
   const growthMult = growthMultiplier(p, model);
   const implied = Math.max(1, Math.round(launchOdds * p.tvl_usd * peerRatio * growthMult));
-  return { implied: Math.min(implied, 100_000_000_000_000), launch_odds: round4(launchOdds), peer_ratio: peerRatio, growth_mult: round4(growthMult), age };
+  return { implied: Math.min(implied, 100_000_000_000_000), launch_odds: round6(launchOdds), peer_ratio: peerRatio, growth_mult: round4(growthMult), age };
 }
 
 /** The protocols the board ranks, strongest first, with ranks 1..n. */
