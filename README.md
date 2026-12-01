@@ -9,9 +9,9 @@ the watchlist rule — 193 of the snapshot's 342 on the 2026-11-14 snapshot — 
 their launch would be worth, each with a costed farm plan — and shows the work: every term of
 the value model is fit from the snapshot itself and tested on protocols the fit never saw.
 
-## The model (radar-7)
+## The model (radar-8)
 
-`implied = round( odds(TVL band, age band, category, peer-relative size, per-category age slope, growth slope, chain rate, chains count) x tvl_usd x peer_ratio(category) x growth )`
+`implied = round( odds(TVL band, age band, category, peer-relative size, per-category age slope, growth slope, chain rate, chains count, second-chain rate, chain-by-TVL) x tvl_usd x peer_ratio(category) x growth )`
 
 - **Launch odds** — the token rate of the protocol's TVL band and age band, smoothed toward
   the field's overall rate, adjusted by its category's own smoothed token rate, by the token
@@ -26,10 +26,16 @@ the value model is fit from the snapshot itself and tested on protocols the fit 
   slope is negative and fast growers score lower on launch likelihood), by a chain rate
   (the smoothed token rate of the protocol's first chain, clamped to ÷1.33..×1.33 — chains
   cut across categories, so unlike the category terms this one still varies inside a
-  held-out category fold), and by a chains-count slope (a one-variable logistic fit of
+  held-out category fold), by a chains-count slope (a one-variable logistic fit of
   token-bearing on standardized chain count, clamped to ÷1.25..×1.25 — the count runs to
   the hundreds, and without the cap a 45-chain protocol would ride the slope to twice the
-  odds on this term alone). The age bands are split finer than radar-6's at the young end
+  odds on this term alone), by a second-chain rate (the smoothed token rate of the
+  protocol's second chain, clamped narrower to ÷1.18..×1.18 — the second chain is the
+  protocol's secondary deployment, so it is weaker evidence than the first chain, but it
+  still varies inside a held-out category fold), and by a chain-by-TVL rate (the smoothed
+  token rate of the protocol's first chain at its own TVL band, clamped narrow to
+  ÷1.11..×1.11 — a fine cut with small counts, so it may nudge a row, never carry it).
+  The age bands are split finer than radar-6's at the young end
   (under 30 days, 30–90, 90–180, 180–365) — most protocols cluster in their first year,
   and one wide under-a-year band cannot tell a month-old protocol from an eleven-month one.
   Odds are soft-capped — identity to 0.90, smooth approach to 0.95 — so the strongest rows keep their own order
@@ -47,7 +53,8 @@ the value model is fit from the snapshot itself and tested on protocols the fit 
 
 - **Time split** — odds fit on the older half of the snapshot (by first-listed date), tested
   on the newer half. Held-out protocols are scored from the fit's cell, category,
-  peer-relative-size, age-slope, growth-slope, chain-rate and chains-count terms, never from a per-protocol lookup, so a fit that
+  peer-relative-size, age-slope, growth-slope, chain-rate, chains-count, second-chain-rate
+  and chain-by-TVL terms, never from a per-protocol lookup, so a fit that
   only memorized its training rows scores 0.5 here. AUC 0.5 is a coin flip; the page shows
   the measured AUC and the top-decile hit rate.
 - **Noise control** — a deterministic hash of the slug, run through the same test, must fail
