@@ -157,11 +157,17 @@
     );
   }
 
-  function sortHeader(key, label) {
+  // One arrow per sort: Rank and Implied value share the 'implied' sort key
+  // (rank IS the implied-value order), so the default sort used to show the
+  // arrow on both columns at once — two columns claiming to be the sorted one,
+  // and at 300px the Rank header wrapped to two lines ("Rank / v").
+  // Rank keeps its click (it sorts by implied) but never draws the arrow;
+  // Implied value is the column that carries it.
+  function sortHeader(key, label, showArrow) {
     return el('th', { scope: 'col' },
       el('button', { type: 'button', onclick: function () { if (state.sort === key) state.dir = -state.dir; else { state.sort = key; state.dir = -1; } render(); } },
         label,
-        state.sort === key ? el('span', { 'aria-hidden': 'true', text: state.dir < 0 ? ' v' : ' ^' }) : null
+        state.sort === key && showArrow !== false ? el('span', { 'aria-hidden': 'true', text: state.dir < 0 ? ' v' : ' ^' }) : null
       )
     );
   }
@@ -213,7 +219,7 @@
         el('table', { class: 'board-table' },
           el('caption', { class: 'sub', text: 'Pre-token protocols, strongest implied value first. Select a row for its model and farm plan.' }),
           el('thead', null, el('tr', null,
-            sortHeader('implied', 'Rank'),
+            sortHeader('implied', 'Rank', false),
             sortHeader('name', 'Protocol'),
             sortHeader('tvl', 'TVL'),
             sortHeader('growth', '7d'),
