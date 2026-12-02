@@ -951,10 +951,63 @@ function actionFor(p: SnapshotProtocol, capital: number, chain: string): string 
   return `Deposit $${capital} of USDC into ${name} on ${chain} and keep the position active.`;
 }
 
+/** A compact dollar figure: $12,345, $1.2M, $3.4B. */
+function fmtUsdShort(n: number): string {
+  if (n >= 1_000_000_000) return `$${(n / 1_000_000_000).toFixed(1)}B`;
+  if (n >= 1_000_000) return `$${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `$${(n / 1_000).toFixed(1)}K`;
+  return `$${Math.round(n)}`;
+}
+
+/** The weekly qualifying action, in the words of the protocol's own category. */
+function weeklyActionFor(p: SnapshotProtocol): string {
+  const c = (p.category ?? '').toLowerCase();
+  if (c.includes('lend') || c.includes('cdp') || c.includes('collateral') || c.includes('uncollateralized')) return 'top up the deposit or repay a small borrow';
+  if (c.includes('dex') || c.includes('amm')) return 'make one small swap or adjust the liquidity range';
+  if (c.includes('yield') || c.includes('leveraged farm')) return 'claim the vault rewards and restake them';
+  if (c.includes('bridge')) return 'bridge a small amount through the app';
+  if (c.includes('perpetual') || c.includes('derivative')) return 'open or close one small hedged position';
+  if (c.includes('staking') || c.includes('restak')) return 'restake the week’s rewards';
+  if (c.includes('rwa')) return 'check the distribution and hold the position';
+  if (c.includes('prediction')) return 'settle or place one small market position';
+  if (c.includes('curator') || c.includes('allocator') || c.includes('vault')) return 'review the vault allocation';
+  if (c.includes('stable')) return 'use the stable asset in one supported pool';
+  if (c.includes('insurance')) return 'check the cover stays active';
+  if (c.includes('chain') || c.includes('l1') || c.includes('l2')) return 'use one native app on the chain';
+  return 'make one qualifying deposit, swap or vote';
+}
+
+/** The governance or community step, in the words of the protocol's own category. */
+function secondActionFor(p: SnapshotProtocol, chain: string): string {
+  const c = (p.category ?? '').toLowerCase();
+  const name = p.name;
+  if (c.includes('dex') || c.includes('amm')) return `Vote on one gauge or pool-incentive proposal for ${name} on ${chain} and record the transaction in your farm log.`;
+  if (c.includes('lend') || c.includes('cdp') || c.includes('collateral') || c.includes('uncollateralized')) return `Vote on one risk-parameter proposal for ${name} on ${chain} and record the transaction in your farm log.`;
+  if (c.includes('perpetual') || c.includes('derivative')) return `Vote on one market-listing proposal for ${name} on ${chain} and record the transaction in your farm log.`;
+  if (c.includes('staking') || c.includes('restak')) return `Vote on one operator or validator-set proposal for ${name} on ${chain} and record the transaction in your farm log.`;
+  if (c.includes('rwa')) return `Vote on one asset-onboarding proposal for ${name} on ${chain} and record the transaction in your farm log.`;
+  if (c.includes('prediction')) return `Vote on one market-resolution rule for ${name} on ${chain} and record the transaction in your farm log.`;
+  if (c.includes('bridge')) return `Vote on one supported-route proposal for ${name} on ${chain} and record the transaction in your farm log.`;
+  return `Complete one governance vote or community task on ${name} and record the transaction in your farm log.`;
+}
+
+/** The claim step, in the words of the protocol's own category. */
+function pointsActionFor(p: SnapshotProtocol, chain: string): string {
+  const c = (p.category ?? '').toLowerCase();
+  const name = p.name;
+  if (c.includes('dex') || c.includes('amm')) return `Before you withdraw, open ${name}'s own points page for liquidity providers on ${chain} and claim only from the link it publishes.`;
+  if (c.includes('lend') || c.includes('cdp') || c.includes('collateral') || c.includes('uncollateralized')) return `Before you withdraw, open ${name}'s own points page for suppliers on ${chain} and claim only from the link it publishes.`;
+  if (c.includes('staking') || c.includes('restak')) return `Before you withdraw, open ${name}'s own rewards page for stakers on ${chain} and claim only from the link it publishes.`;
+  if (c.includes('yield') || c.includes('leveraged farm') || c.includes('curator') || c.includes('allocator') || c.includes('vault')) return `Before you withdraw, open ${name}'s own rewards page for vault depositors on ${chain} and claim only from the link it publishes.`;
+  return `Before you withdraw, open ${name}'s own points or rewards page on ${chain} and claim only from the link it publishes.`;
+}
+
 /**
  * A protocol's farm plan: 11 steps for the top 40 rows, 7 for ranks 41-200, 5 below that.
  * Every step is derived from the protocol's own record (category, chains, TVL, age), never from
  * a hand-written list of names. Each step carries its cost and its time, never a slogan.
+ * Each step also names the protocol's own figures — its chain, its capital, its TVL, its age —
+ * so no two rows share a plan unless their records agree on every figure the step uses.
  */
 export function farmSteps(p: SnapshotProtocol, age: number | null, rank: number): FarmStep[] {
   const chain = chainOf(p);
@@ -962,13 +1015,22 @@ export function farmSteps(p: SnapshotProtocol, age: number | null, rank: number)
   const gas = gasFor(chain);
   const hold = holdDaysFor(age);
   const action = actionFor(p, capital, chain);
+  const nChains = p.chains.length;
+  const otherChains = p.chains.slice(1, 3).join(' and ');
+  const moreChains = nChains > 3 ? ` and ${nChains - 3} more` : '';
+  const tvlFloor = fmtUsdShort(p.tvl_usd * 0.8);
+  const changeNote = p.change_7d === null ? '' : ` TVL moved ${p.change_7d >= 0 ? '+' : ''}${p.change_7d.toFixed(1)}% over the last 7 days.`;
   const wallet: FarmStep = {
-    text: `Use a fresh wallet that holds only the funds you plan to farm, and keep its seed phrase offline.`,
+    text: nChains > 1
+      ? `Use a fresh wallet holding only the $${capital} you plan to farm with ${p.name} on ${chain}, its first of ${nChains} chains, and keep its seed phrase offline.`
+      : `Use a fresh wallet holding only the $${capital} you plan to farm with ${p.name} on ${chain}, and keep its seed phrase offline.`,
     cost: gas,
     time: '5 minutes',
   };
   const bridge: FarmStep = {
-    text: `Move $${capital} of USDC onto ${chain} first, through a bridge you have used before, and check the funds arrive before you touch ${p.name}.`,
+    text: nChains > 1
+      ? `Move $${capital} of USDC onto ${chain} first — ${p.name} also runs on ${otherChains}${moreChains} — through a bridge you have used before, and check the funds arrive before you touch ${p.name}.`
+      : `Move $${capital} of USDC onto ${chain} first, through a bridge you have used before, and check the funds arrive before you touch ${p.name}.`,
     cost: gas,
     time: '10 to 20 minutes',
   };
@@ -978,42 +1040,42 @@ export function farmSteps(p: SnapshotProtocol, age: number | null, rank: number)
     time: '15 minutes to set up',
   };
   const second: FarmStep = {
-    text: `Complete one governance vote or community task on ${p.name} and record the transaction in your farm log.`,
+    text: secondActionFor(p, chain),
     cost: gas,
     time: '10 minutes',
   };
   const weekly: FarmStep = {
-    text: `Make one qualifying action each week, such as a deposit, a borrow, a swap or a vote.`,
+    text: `Each week, ${weeklyActionFor(p)} on ${chain} to keep the ${p.name} position qualifying.`,
     cost: 'about $2 of gas a week',
     time: '10 minutes a week',
   };
   const holdStep: FarmStep = {
-    text: `Hold the position for at least ${hold} days so the activity is counted in more than one snapshot.`,
+    text: `Hold the position for at least ${hold} days — ${p.name} is ${age === null ? 'undated in the snapshot' : `${age} days old`} and holds ${fmtUsdShort(p.tvl_usd)} in TVL, so the activity is counted in more than one snapshot.`,
     cost: `the $${capital} stays in the position`,
     time: `${hold} days`,
   };
   const monitor: FarmStep = {
-    text: `Check ${p.name}'s TVL and your points balance once a week; if TVL falls by more than a fifth in a week, re-read the plan before adding funds.`,
+    text: `Check ${p.name}'s TVL and your points balance once a week; if TVL falls below ${tvlFloor} — a fifth under today's ${fmtUsdShort(p.tvl_usd)} — re-read the plan before adding funds.${changeNote}`,
     cost: 'nothing but the check',
     time: '5 minutes a week',
   };
   const points: FarmStep = {
-    text: `Before you withdraw, open the protocol's own points or rewards page and claim only from the link it publishes.`,
+    text: pointsActionFor(p, chain),
     cost: 'no fee to check, and never pay to claim',
     time: '10 minutes',
   };
   const exit: FarmStep = {
-    text: `Plan the exit before you enter: unwind in small steps, allow for any cooldown ${p.name} states, and keep enough ${chain} gas to finish.`,
+    text: `Plan the exit before you enter: after ${hold} days, unwind the $${capital} in small steps, allow for any cooldown ${p.name} states, and keep enough ${chain} gas to finish.`,
     cost: gas,
     time: '15 minutes to unwind',
   };
   const risk: FarmStep = {
-    text: `Approve only the amount you deposit, never an unlimited allowance, and verify every link on ${p.name}'s own page before signing.`,
+    text: `Approve only the $${capital} you deposit on ${chain}, never an unlimited allowance, and verify every link on ${p.name}'s own page before signing.`,
     cost: 'nothing',
     time: '2 minutes',
   };
   const log: FarmStep = {
-    text: `Write the wallet, the dates and every transaction in a farm log so you can repeat the position or unwind it.`,
+    text: `Write the ${chain} wallet, the ${hold}-day dates and every ${p.name} transaction in a farm log so you can repeat the $${capital} position or unwind it.`,
     cost: 'nothing but the log',
     time: '5 minutes',
   };

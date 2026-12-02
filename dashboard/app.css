@@ -64,6 +64,9 @@ body {
   font: inherit; padding: 9px 11px; border: 1px solid var(--line); border-radius: 8px;
   background: var(--card); color: var(--text); min-width: 220px;
 }
+/* The search placeholder ('Search name, category or chain') measures 227px at 16px;
+   a 220px input cuts it off at every width, so the search field gets its own floor. */
+.field input[type="search"] { min-width: 260px; }
 .tabs { display: flex; gap: 6px; }
 .tabs button {
   font: inherit; padding: 9px 14px; border-radius: 8px; cursor: pointer;
