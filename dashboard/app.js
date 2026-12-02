@@ -175,7 +175,12 @@
         el('button', { class: 'button primary', type: 'button', text: 'Clear filters', onclick: function () { state.q = ''; state.category = 'all'; writeHash(); render(); } })
       ));
     }
-    var max = list[0].implied_value_usd || 1;
+    // The bar scale is the strongest value in the filtered list, not the first
+    // row of the sorted list: sorting by name/TVL/age used to make 80-172 of
+    // 193 bars saturate at 100% (median 860% in TVL-asc), so every bar looked
+    // full and the bars stopped meaning anything.
+    var max = 1;
+    list.forEach(function (r) { if (r.implied_value_usd > max) max = r.implied_value_usd; });
     var tbody = el('tbody');
     list.forEach(function (r) {
       var growth = r.change_7d === null ? 'n/a' : fmtPct(r.change_7d);
